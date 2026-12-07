@@ -43,7 +43,7 @@ config_root="$(cd "$config_root" && pwd)"
 
 version="$(sed -n 's/^[[:space:]]*"version":[[:space:]]*"\([^"]*\)".*/\1/p' "$repo_root/package.json" | sed -n '1p')"
 if [[ -z "$version" ]]; then
-  version="0.2.1"
+  version="0.3.0"
 fi
 
 timestamp="$(date +%Y%m%d-%H%M%S)"

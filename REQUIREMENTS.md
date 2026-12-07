@@ -1,7 +1,7 @@
 # `look` 插件需求规格说明书（Requirements Specification）
 
 > 文档版本：2026-12-07  
-> 适用源码：`opencode-look/look.ts`（当前工作树，1821 行；包版本 `0.2.1`）  
+> 适用源码：`opencode-look/look.ts`（当前工作树，1821 行；包版本 `0.3.0`）  
 > 文档性质：描述**当前已实现且被测试约束的行为**，不是路线图或愿望清单。  
 > 关键约定：`MUST` / `SHALL` 为强制需求；`SHOULD` 为建议但当前实现已满足；标注「已知限制/候选硬化项」的内容**不是需求**，而是当前实现的已知不完美之处。
 
@@ -259,7 +259,7 @@
 | ID | 需求 | 实现位置 |
 |---|---|---|
 | R-INSTALL-01 | `scripts/install.sh` MUST 写入 `<config-root>/look/index.ts` 与 `<config-root>/look/package.json`；`index.ts` MUST 与仓库 `look.ts` 字节一致。 | `scripts/install.sh` |
-| R-INSTALL-02 | 生成的 `package.json` MUST 包含 `name: "opencode-look"`、`type: "module"`、`main: "./index.ts"`、`exports: "./index.ts"`；version MUST 取自仓库 `package.json`，缺失时回退 `0.2.1`。 | `scripts/install.sh` |
+| R-INSTALL-02 | 生成的 `package.json` MUST 包含 `name: "opencode-look"`、`type: "module"`、`main: "./index.ts"`、`exports: "./index.ts"`；version MUST 取自仓库 `package.json`，缺失时回退 `0.3.0`。 | `scripts/install.sh` |
 | R-INSTALL-03 | 安装器 MUST 备份已存在的 `look/index.ts` 与 `look/package.json` 为 `.bak-<timestamp>`（冲突时追加序号），并把 legacy `plugins/look.ts` 归档为 `.disabled-<timestamp>`；MUST NOT 删除用户文件。 | `scripts/install.sh` |
 | R-INSTALL-04 | 安装器 MUST 幂等；重复运行后不得改变 `index.ts` 内容，且 MUST 产生新的备份。 | `scripts/install.sh` |
 | R-INSTALL-05 | 安装器 MUST NOT 自动编辑 `opencode.json` / `opencode.jsonc`；MUST 打印 v1 与 v2 配置片段及「不要保留自动发现副本」警告。 | `scripts/install.sh` |
