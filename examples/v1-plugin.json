@@ -2,7 +2,11 @@
   "plugin": [
     ["file:///absolute/path/to/opencode/look/index.ts", {
       "model": "your-provider/your-vision-model",
-      "reasoningEffort": "low"
+      "reasoningEffort": "low",
+      "maxImageBytes": 10485760,
+      "timeoutMs": 120000,
+      "defaultPrompt": "Describe this image in detail.",
+      "allowUnknownProtocol": false
     }]
   ]
 }

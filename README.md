@@ -44,7 +44,11 @@ Pick one — they're mutually exclusive.
       "package": "./look",
       "options": {
         "model": "your-provider/your-vision-model",
-        "reasoningEffort": "low"
+        "reasoningEffort": "low", // optional
+        "maxImageBytes": 10485760, // optional
+        "timeoutMs": 120000, // optional
+        "defaultPrompt": "Describe this image in detail.", // optional
+        "allowUnknownProtocol": false // optional
       }
     }
   ]
@@ -56,10 +60,12 @@ Pick one — they're mutually exclusive.
 ```text
 LOOK_MODEL=your-vision-model
 LOOK_API_BASE_URL=https://your-endpoint.example.com/v1
-LOOK_API_KEY=your-api-key
+LOOK_API_KEY=your-api-key # optional for loopback endpoints
+LOOK_REASONING_EFFORT=low # optional
+LOOK_MAX_IMAGE_BYTES=10485760 # optional
+LOOK_TIMEOUT_MS=120000 # optional
+LOOK_DEFAULT_PROMPT=Describe this image in detail. # optional
 ```
-
-Optional plugin options: `reasoningEffort` (default `low`), `maxImageBytes`, `timeoutMs`, `defaultPrompt`, `allowUnknownProtocol`.
 
 ## Usage
 
