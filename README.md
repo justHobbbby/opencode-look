@@ -12,7 +12,7 @@ Give OpenCode a replaceable pair of eyes — send one image to any vision model,
 
 `look` is a single-file [OpenCode](https://opencode.ai/) plugin that adds an explicit vision tool: the agent sends one local image and a focused question to a configurable vision model and receives only a text observation.
 
-Image bytes stay out of the main agent context, and the vision model is chosen independently of the primary agent. The model can be local or remote and can be overridden per call.
+Image bytes stay out of the main agent context, and the vision model is chosen independently of the primary agent. The model can be local or remote.
 
 ## Why decoupled
 
@@ -124,29 +124,25 @@ A complete example is in [`examples/v2-plugins.json`](examples/v2-plugins.json).
 
 | Option | Required | Description | Default |
 |---|---|---|---|
-| `model` | Yes in host mode | Vision model as `provider/model`. The model ID after the first `/` may contain `/`. | — |
+| `model` | Yes (json set) | Vision model as `provider/model`. The model ID after the first `/` may contain `/`. | — |
 | `reasoningEffort` | No | `none` \| `low` \| `high` \| `max` | `low` |
-| `baseUrl` | No | Override the host provider base URL. Can also select direct mode with a bare model string. | Host-resolved |
-| `apiKey` | No | Override the host credential. | Host credential |
 | `defaultPrompt` | No | Prompt used when the tool call has no `prompt` argument. | Built-in prompt |
 | `maxImageBytes` | No | Maximum image size in bytes. | `10485760` (10 MiB) |
 | `timeoutMs` | No | Request timeout in milliseconds. | `120000` (2 min) |
 | `allowUnknownProtocol` | No | Allow a provider whose package cannot be classified as OpenAI-compatible. | `false` |
 
-The tool call itself also accepts optional `model` and `prompt` arguments.
+The tool call itself accepts an optional `prompt` argument.
 
-### Precedence
+### Configuration sets
 
-| Setting | Precedence (high → low) |
-|---|---|
-| `model` | tool arg `model` > plugin `model` > `LOOK_MODEL` > error |
-| `baseUrl` | plugin `baseUrl` > host-resolved > `LOOK_API_BASE_URL` > error |
-| `apiKey` | plugin `apiKey` > host credential > `LOOK_API_KEY` > `""` (loopback only) |
-| `reasoningEffort` | plugin > `LOOK_REASONING_EFFORT` > `"low"` |
-| `prompt` | tool arg `prompt` > plugin `defaultPrompt` > `LOOK_DEFAULT_PROMPT` > built-in |
-| `maxImageBytes` / `timeoutMs` | plugin option > env > default |
+Configuration is a single set, supplied either through the opencode config (plugin options) or through environment variables. The two sets are never mixed; when a plugin `model` is present, the json set applies and environment variables are ignored.
 
-In short: explicit configuration wins over host-resolved values, which win over environment fallbacks, which win over defaults.
+| Set | Mode | Sources |
+|---|---|---|
+| json set | host | plugin `model` (required) + `reasoningEffort` / `maxImageBytes` / `timeoutMs` / `defaultPrompt` / `allowUnknownProtocol`; base URL and credential come from the host provider |
+| env set | direct | `LOOK_MODEL` + `LOOK_API_BASE_URL` + `LOOK_API_KEY` + `LOOK_REASONING_EFFORT` + `LOOK_MAX_IMAGE_BYTES` + `LOOK_TIMEOUT_MS` + `LOOK_DEFAULT_PROMPT` |
+
+Within a set, the tool `prompt` argument wins over the set's default prompt, which wins over the built-in prompt.
 
 ### Reasoning semantics
 
@@ -173,11 +169,10 @@ In host mode, `look` resolves only:
 
 It never reads the host's variants or reasoning settings. `reasoningEffort` is owned entirely by this plugin.
 
-The effective `model` selects the mode:
+The configuration set selects the mode:
 
-- A `provider/model` reference uses host mode and resolves the model through the host catalog.
-- A bare model string is direct mode only for legacy env-only configuration (`LOOK_MODEL` with no plugin `model`) or when the plugin `baseUrl` is set.
-- A bare tool arg is invalid unless direct mode applies.
+- A plugin `model` (json set) uses host mode: the `provider/model` reference is resolved through the host catalog, and the base URL and credential come from that provider.
+- No plugin `model` (env set) uses direct mode: the whole `LOOK_MODEL` value is sent as the wire model to `LOOK_API_BASE_URL` using `LOOK_API_KEY`.
 
 There is no automatic inheritance of the current agent's model.
 
@@ -189,15 +184,15 @@ Native Anthropic, Google/Gemini, Bedrock, and Vertex provider packages are **uns
 
 A model whose host capabilities report `input.image === false` is refused. `true` or unknown attempts the request.
 
-### Environment fallbacks
+### Direct mode (environment variables)
 
-These variables are fallbacks, not the primary configuration path. Values set in plugin options win.
+The env set is direct mode and is chosen only when no plugin `model` is configured. It never mixes with plugin options.
 
 | Variable | Purpose | Default |
 |---|---|---|
-| `LOOK_MODEL` | Vision model fallback. With no plugin `model`, legacy env-only mode treats the whole value as the wire model. | — |
-| `LOOK_API_BASE_URL` | Fallback OpenAI-compatible API base URL. | — |
-| `LOOK_API_KEY` | Fallback bearer token. | empty |
+| `LOOK_MODEL` | Wire model name (required for the env set). | — |
+| `LOOK_API_BASE_URL` | OpenAI-compatible API base URL (required for the env set). | — |
+| `LOOK_API_KEY` | Bearer token (required for non-loopback endpoints). | empty |
 | `LOOK_REASONING_EFFORT` | `none` \| `low` \| `high` \| `max`. | `low` |
 | `LOOK_DEFAULT_PROMPT` | Prompt used when no argument or plugin default is supplied. | built-in |
 | `LOOK_MAX_IMAGE_BYTES` | Maximum image size in bytes. | `10485760` |
@@ -206,7 +201,7 @@ These variables are fallbacks, not the primary configuration path. Values set in
 ## Security
 
 - `look` reads a local image, Base64-encodes it into a `data:` URL, and posts it to the configured endpoint. It does not persist the image itself.
-- **Origin binding:** if a plugin `baseUrl` or `LOOK_API_BASE_URL` moves the request to a different origin, the host provider credential is not sent. A plugin `apiKey` or `LOOK_API_KEY` can be used instead. Scheme and port changes count as different origins.
+- **Credential scoping:** in host mode the credential is taken from OpenCode's provider configuration and is sent only to that provider's own base URL. In direct mode the endpoint and credential come only from `LOOK_API_BASE_URL` and `LOOK_API_KEY`.
 - Remote confirmation differs by host:
   - **v1** uses the host's `ask` mechanism with the `look` permission and the endpoint as the pattern.
   - **OpenCode 2.0.27** has no `permission.assert`; `look` feature-detects it and skips the v2 confirmation there. Hosts that expose the stable `permission.assert` API use it.
@@ -235,12 +230,12 @@ Common codes:
 
 | Code | Meaning |
 |---|---|
-| `model-missing` | No model was supplied by tool arg, plugin options, or `LOOK_MODEL`. |
+| `model-missing` | No model was supplied by plugin options or `LOOK_MODEL`. |
 | `model-invalid` | A bare model was used where `provider/model` is required. |
 | `provider-not-found` | The provider ID is not in the host catalog. |
 | `model-not-found` | The model ID is not available for that provider. |
-| `base-url-missing` | No plugin, host, or environment base URL was available. |
-| `credential-missing` | A non-loopback endpoint has no plugin, host, or environment credential. |
+| `base-url-missing` | The host provider has no base URL, or the env set lacks a valid `LOOK_API_BASE_URL`. |
+| `credential-missing` | A non-loopback endpoint has no host credential (host mode) or `LOOK_API_KEY` (direct mode). |
 | `credential-external` | The host provider uses an external credential source that `look` cannot read. |
 | `unsupported-protocol` | The provider is native Anthropic/Google/Bedrock/Vertex or cannot be classified as OpenAI-compatible. |
 | `not-image-capable` | The selected model reports that it cannot accept images. |
@@ -259,7 +254,7 @@ Older setups copied `look.ts` into `<config-root>/plugins/look.ts` and configure
 3. Make sure only one copy is active. Do not keep an auto-discovered `plugins/look.ts` alongside `<config-root>/look/index.ts`.
 4. Fully quit and restart OpenCode. Plugins load at startup and are not hot-reloaded.
 
-Legacy env-only behavior still works for direct mode, but explicit plugin options are now the primary configuration path.
+The old environment-variable setup maps directly to the env set (direct mode): keeping `LOOK_MODEL` / `LOOK_API_BASE_URL` / `LOOK_API_KEY` set with no plugin `model` still works unchanged. To switch to host mode, add the plugin `model` and remove those variables — the two sets are never mixed.
 
 ## Usage
 
@@ -275,15 +270,6 @@ Ask a focused question:
 look(
   path: "screenshots/login.png",
   prompt: "What error message is shown in this screenshot?"
-)
-```
-
-Override the model for one call:
-
-```text
-look(
-  path: "screenshots/login.png",
-  model: "openrouter/some-vision-model"
 )
 ```
 

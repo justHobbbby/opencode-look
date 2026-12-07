@@ -58,7 +58,6 @@ export function makeEndpoint(overrides: Partial<ResolvedEndpoint> = {}): Resolve
     protocolHint: "openai-compatible",
     imageCapable: true,
     source: "host",
-    hostCredential: false,
     ...overrides,
   };
 }

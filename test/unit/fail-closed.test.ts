@@ -20,9 +20,9 @@ const {
 
 function settings(overrides: Partial<LookSettings> = {}): LookSettings {
   return {
+    mode: "host",
     model: "provider/model",
     modelRef: { providerID: "provider", modelID: "model" },
-    direct: false,
     reasoningEffort: "low",
     prompt: "describe",
     maxImageBytes: 1024,
@@ -37,153 +37,122 @@ function success(text = "looked") {
 }
 
 // ---------------------------------------------------------------------------
-// Normal precedence: one level at a time
+// Set selection: the json set and the env set are mutually exclusive.
 // ---------------------------------------------------------------------------
 
-test("N1 model precedence: tool arg > plugin > env", () => {
+test("N1 model: plugin model selects the json set and ignores LOOK_MODEL", () => {
   const env = { LOOK_MODEL: "env/model" };
-  const plugin = { model: "plugin/model" };
 
-  const argWins = resolveSettings({ path: "x.png", model: "tool/model" }, plugin, env);
-  assert.equal(argWins.ok, true);
-  assert.equal(argWins.ok && argWins.value.model, "tool/model");
+  const json = resolveSettings({ path: "x.png" }, { model: "plugin/model" }, env);
+  assert.equal(json.ok, true);
+  assert.equal(json.ok && json.value.mode, "host");
+  assert.equal(json.ok && json.value.model, "plugin/model");
 
-  const pluginWins = resolveSettings({ path: "x.png" }, plugin, env);
-  assert.equal(pluginWins.ok, true);
-  assert.equal(pluginWins.ok && pluginWins.value.model, "plugin/model");
-
-  const envWins = resolveSettings({ path: "x.png" }, {}, env);
-  assert.equal(envWins.ok, true);
-  assert.equal(envWins.ok && envWins.value.model, "env/model");
+  const envSet = resolveSettings({ path: "x.png" }, {}, env);
+  assert.equal(envSet.ok, true);
+  assert.equal(envSet.ok && envSet.value.mode, "direct");
+  assert.equal(envSet.ok && envSet.value.model, "env/model");
 });
 
-test("N2 baseUrl precedence: plugin > host > env", async () => {
+test("N2 baseUrl: host-resolved in json set, LOOK_API_BASE_URL in env set", async () => {
   const host = makeEndpoint({
     baseUrl: "https://host.example/v1",
     apiKey: "HOST-KEY",
     credentialKind: "key",
-    hostCredential: true,
   });
-  const env = {
-    LOOK_API_BASE_URL: "https://env.example/v1",
-    LOOK_API_KEY: "ENV-KEY",
-  };
 
-  const pluginWins = await resolveHostEndpoint(
-    settings({ baseUrl: "https://plugin.example/v1", apiKey: "PLUGIN-KEY" }),
-    makeAdapter(host),
-    env,
-  );
-  assert.equal(pluginWins.ok && pluginWins.value.baseUrl, "https://plugin.example/v1");
+  const json = await resolveHostEndpoint(settings(), makeAdapter(host));
+  assert.equal(json.ok, true);
+  assert.equal(json.ok && json.value.baseUrl, "https://host.example/v1");
 
-  const hostWins = await resolveHostEndpoint(settings(), makeAdapter(host), env);
-  assert.equal(hostWins.ok && hostWins.value.baseUrl, "https://host.example/v1");
-
-  const envWins = await resolveHostEndpoint(
+  const missingHost = await resolveHostEndpoint(
     settings(),
-    makeAdapter(makeEndpoint({ baseUrl: "", apiKey: "", credentialKind: "none" })),
-    env,
+    makeAdapter(makeEndpoint({ baseUrl: "" })),
   );
-  assert.equal(envWins.ok && envWins.value.baseUrl, "https://env.example/v1");
+  assert.equal(missingHost.ok, false);
+  assert.equal(!missingHost.ok && missingHost.code, "base-url-missing");
 });
 
-test("N3 apiKey precedence: plugin > host credential > env", async () => {
+test("N3 credential: host credential in json set, LOOK_API_KEY in env set", async () => {
   const host = makeEndpoint({
     baseUrl: "https://host.example/v1",
     apiKey: "HOST-KEY",
     credentialKind: "key",
-    hostCredential: true,
   });
-  const env = { LOOK_API_KEY: "ENV-KEY" };
 
-  const pluginWins = await resolveHostEndpoint(
-    settings({ apiKey: "PLUGIN-KEY" }),
-    makeAdapter(host),
-    env,
-  );
-  assert.equal(pluginWins.ok && pluginWins.value.apiKey, "PLUGIN-KEY");
+  const json = await resolveHostEndpoint(settings(), makeAdapter(host));
+  assert.equal(json.ok && json.value.apiKey, "HOST-KEY");
 
-  const hostWins = await resolveHostEndpoint(settings(), makeAdapter(host), env);
-  assert.equal(hostWins.ok && hostWins.value.apiKey, "HOST-KEY");
-
-  const envWins = await resolveHostEndpoint(
+  const noHostKey = await resolveHostEndpoint(
     settings(),
-    makeAdapter(
-      makeEndpoint({
-        baseUrl: "https://host.example/v1",
-        apiKey: "",
-        credentialKind: "none",
-        hostCredential: false,
-      }),
-    ),
-    env,
+    makeAdapter(makeEndpoint({ baseUrl: "https://host.example/v1", apiKey: "" })),
   );
-  assert.equal(envWins.ok && envWins.value.apiKey, "ENV-KEY");
+  assert.equal(noHostKey.ok, false);
+  assert.equal(!noHostKey.ok && noHostKey.code, "credential-missing");
 });
 
-test("N4 reasoningEffort precedence: plugin > env > default low", () => {
+test("N4 reasoningEffort: plugin-only in json set, env-only in env set", () => {
   const env = { LOOK_REASONING_EFFORT: "high" };
 
-  const pluginWins = resolveSettings(
+  const json = resolveSettings(
     { path: "x.png" },
     { model: "p/m", reasoningEffort: "max" },
     env,
   );
-  assert.equal(pluginWins.ok && pluginWins.value.reasoningEffort, "max");
+  assert.equal(json.ok && json.value.reasoningEffort, "max");
 
-  const envWins = resolveSettings({ path: "x.png" }, { model: "p/m" }, env);
-  assert.equal(envWins.ok && envWins.value.reasoningEffort, "high");
+  const jsonEnvIgnored = resolveSettings({ path: "x.png" }, { model: "p/m" }, env);
+  assert.equal(jsonEnvIgnored.ok && jsonEnvIgnored.value.reasoningEffort, "low");
 
-  const defaultWins = resolveSettings({ path: "x.png" }, { model: "p/m" }, {});
-  assert.equal(defaultWins.ok && defaultWins.value.reasoningEffort, "low");
+  const envSet = resolveSettings({ path: "x.png" }, {}, { ...env, LOOK_MODEL: "m" });
+  assert.equal(envSet.ok && envSet.value.reasoningEffort, "high");
 });
 
-test("N5 prompt precedence: arg > plugin defaultPrompt > env > built-in", () => {
+test("N5 prompt: arg > set default > built-in, never mixed", () => {
   const env = { LOOK_DEFAULT_PROMPT: "ENV PROMPT" };
   const plugin = { model: "p/m", defaultPrompt: "PLUGIN PROMPT" };
 
-  const argWins = resolveSettings({ path: "x.png", prompt: "ARG PROMPT" }, plugin, env);
-  assert.equal(argWins.ok && argWins.value.prompt, "ARG PROMPT");
+  const arg = resolveSettings({ path: "x.png", prompt: "ARG" }, plugin, env);
+  assert.equal(arg.ok && arg.value.prompt, "ARG");
+  const pluginOnly = resolveSettings({ path: "x.png" }, plugin, env);
+  assert.equal(pluginOnly.ok && pluginOnly.value.prompt, "PLUGIN PROMPT");
 
-  const pluginWins = resolveSettings({ path: "x.png" }, plugin, env);
-  assert.equal(pluginWins.ok && pluginWins.value.prompt, "PLUGIN PROMPT");
+  const jsonBuiltIn = resolveSettings({ path: "x.png" }, { model: "p/m" }, env);
+  assert.match(jsonBuiltIn.ok ? jsonBuiltIn.value.prompt : "", /Describe this image/);
 
-  const envWins = resolveSettings({ path: "x.png" }, { model: "p/m" }, env);
-  assert.equal(envWins.ok && envWins.value.prompt, "ENV PROMPT");
-
-  const builtIn = resolveSettings({ path: "x.png" }, { model: "p/m" }, {});
-  assert.match(builtIn.ok ? builtIn.value.prompt : "", /^Describe this image/);
+  const envSet = resolveSettings({ path: "x.png" }, {}, { ...env, LOOK_MODEL: "m" });
+  assert.equal(envSet.ok && envSet.value.prompt, "ENV PROMPT");
 });
 
-test("N6 maxImageBytes/timeoutMs precedence: plugin > env > default", () => {
-  const env = {
-    LOOK_MAX_IMAGE_BYTES: "2048",
-    LOOK_TIMEOUT_MS: "5000",
-  };
+test("N6 limits: plugin-only in json set, env-only in env set", () => {
+  const env = { LOOK_MAX_IMAGE_BYTES: "2048", LOOK_TIMEOUT_MS: "5000" };
 
-  const pluginWins = resolveSettings(
+  const json = resolveSettings(
     { path: "x.png" },
     { model: "p/m", maxImageBytes: 1024, timeoutMs: 2500 },
     env,
   );
-  assert.equal(pluginWins.ok && pluginWins.value.maxImageBytes, 1024);
-  assert.equal(pluginWins.ok && pluginWins.value.timeoutMs, 2500);
+  assert.equal(json.ok && json.value.maxImageBytes, 1024);
+  assert.equal(json.ok && json.value.timeoutMs, 2500);
 
-  const envWins = resolveSettings({ path: "x.png" }, { model: "p/m" }, env);
-  assert.equal(envWins.ok && envWins.value.maxImageBytes, 2048);
-  assert.equal(envWins.ok && envWins.value.timeoutMs, 5000);
+  const jsonEnvIgnored = resolveSettings({ path: "x.png" }, { model: "p/m" }, env);
+  assert.equal(jsonEnvIgnored.ok && jsonEnvIgnored.value.maxImageBytes, 10 * 1024 * 1024);
+  assert.equal(jsonEnvIgnored.ok && jsonEnvIgnored.value.timeoutMs, 120000);
 
-  const defaults = resolveSettings({ path: "x.png" }, { model: "p/m" }, {});
-  assert.equal(defaults.ok && defaults.value.maxImageBytes, 10 * 1024 * 1024);
-  assert.equal(defaults.ok && defaults.value.timeoutMs, 120000);
+  const envSet = resolveSettings(
+    { path: "x.png" },
+    {},
+    { ...env, LOOK_MODEL: "m" },
+  );
+  assert.equal(envSet.ok && envSet.value.maxImageBytes, 2048);
+  assert.equal(envSet.ok && envSet.value.timeoutMs, 5000);
 });
 
 // ---------------------------------------------------------------------------
-// Fail-closed: a present-but-invalid high-priority value must error, never
-// silently fall through to a valid lower-priority value.
+// Fail-closed: a present-but-invalid value must error, never fall through.
 // ---------------------------------------------------------------------------
 
-test("A1 plugin model the host cannot resolve does not fall back to env model", async () => {
+test("A1 plugin model the host cannot resolve does not fall back to LOOK_MODEL", async () => {
   await withTempPng(async (file) => {
     const env = { LOOK_MODEL: "real/model" };
     const resolved = resolveSettings(
@@ -193,6 +162,7 @@ test("A1 plugin model the host cannot resolve does not fall back to env model", 
     );
     assert.equal(resolved.ok, true);
     if (!resolved.ok) return;
+    assert.equal(resolved.value.mode, "host");
     assert.equal(resolved.value.model, "ghost/nope");
     assert.deepEqual(resolved.value.modelRef, {
       providerID: "ghost",
@@ -207,7 +177,7 @@ test("A1 plugin model the host cannot resolve does not fall back to env model", 
       },
     });
 
-    const endpoint = await resolveHostEndpoint(resolved.value, adapter, env);
+    const endpoint = await resolveHostEndpoint(resolved.value, adapter);
     assert.equal(endpoint.ok, false);
     assert.equal(!endpoint.ok && endpoint.code, "provider-not-found");
 
@@ -244,7 +214,7 @@ test("A2 host model-not-found is surfaced without falling back or fetching", asy
     assert.equal(resolved.ok, true);
     if (!resolved.ok) return;
 
-    const endpoint = await resolveHostEndpoint(resolved.value, adapter, {});
+    const endpoint = await resolveHostEndpoint(resolved.value, adapter);
     assert.equal(endpoint.ok, false);
     assert.equal(!endpoint.ok && endpoint.code, "model-not-found");
     assert.match(!endpoint.ok ? endpoint.text : "", /^look: config error: model-not-found:/);
@@ -261,7 +231,7 @@ test("A2 host model-not-found is surfaced without falling back or fetching", asy
   });
 });
 
-test("A3 bare plugin model without baseUrl is model-invalid even when env model is valid", () => {
+test("A3 bare plugin model is model-invalid even when LOOK_MODEL is valid", () => {
   const result = resolveSettings(
     { path: "x.png" },
     { model: "foo" },
@@ -271,22 +241,14 @@ test("A3 bare plugin model without baseUrl is model-invalid even when env model 
   assert.equal(!result.ok && result.code, "model-invalid");
 });
 
-test("A4 invalid plugin baseUrl is not replaced by env base URL", async () => {
+test("A4 invalid LOOK_API_BASE_URL in the env set is not replaced or fetched", async () => {
   await withTempPng(async (file) => {
     const env = {
-      LOOK_MODEL: "real/model",
-      LOOK_API_BASE_URL: "http://127.0.0.1:9/v1",
+      LOOK_MODEL: "wire-model",
+      LOOK_API_BASE_URL: "not a url",
     };
-    const resolved = resolveSettings(
-      { path: file },
-      { baseUrl: "not a url" },
-      env,
-    );
-    assert.equal(resolved.ok, true);
-    assert.equal(resolved.ok && resolved.value.direct, true);
-
     const { fetchImpl, calls } = recordingFetch(() => success());
-    const run = await runLook({ path: file }, {}, { baseUrl: "not a url" }, {
+    const run = await runLook({ path: file }, {}, {}, {
       host: null,
       fetchImpl,
       env,
@@ -297,32 +259,24 @@ test("A4 invalid plugin baseUrl is not replaced by env base URL", async () => {
   });
 });
 
-test("A5 host mode: invalid plugin baseUrl is not replaced by host/env base URL", async () => {
-  await withTempPng(async (file) => {
-    const host = makeEndpoint({
-      baseUrl: "https://host.example/v1",
-      apiKey: "HOST-KEY",
-      credentialKind: "key",
-      hostCredential: true,
-    });
-    const { fetchImpl, calls } = recordingFetch(() => success());
-    const run = await runLook(
-      { path: file },
-      {},
-      { model: "p/m", baseUrl: "not a url" },
-      {
-        host: makeAdapter(host),
-        fetchImpl,
-        env: {
-          LOOK_API_BASE_URL: "http://127.0.0.1:9/v1",
-          LOOK_API_KEY: "ENV-KEY",
-        },
-        memo: createOmissionMemo(),
-      },
-    );
-    assert.match(String(run), /^look: config error: base-url-missing:/);
-    assert.equal(calls.length, 0);
+test("A5 json set never mixes in env endpoint config", async () => {
+  const host = makeEndpoint({
+    baseUrl: "https://host.example/v1",
+    apiKey: "HOST-KEY",
+    credentialKind: "key",
   });
+
+  const env = {
+    LOOK_API_BASE_URL: "https://env.example/v1",
+    LOOK_API_KEY: "ENV-KEY",
+  };
+
+  const endpoint = await resolveHostEndpoint(settings(), makeAdapter(host));
+  assert.equal(endpoint.ok, true);
+  assert.equal(endpoint.ok && endpoint.value.baseUrl, "https://host.example/v1");
+  assert.equal(endpoint.ok && endpoint.value.apiKey, "HOST-KEY");
+  assert.doesNotMatch(JSON.stringify(endpoint), /env\.example|ENV-KEY/);
+  void env;
 });
 
 test("A6 invalid plugin reasoningEffort is not replaced by env reasoning effort", async () => {
@@ -341,12 +295,7 @@ test("A6 invalid plugin reasoningEffort is not replaced by env reasoning effort"
       { path: file },
       {},
       { model: "p/m", reasoningEffort: "medium" },
-      {
-        host: null,
-        fetchImpl,
-        env,
-        memo: createOmissionMemo(),
-      },
+      { host: null, fetchImpl, env, memo: createOmissionMemo() },
     );
     assert.match(String(run), /^look: config error: invalid-option:/);
     assert.equal(calls.length, 0);
@@ -375,25 +324,9 @@ test("A8 invalid plugin timeoutMs is not replaced by env timeout", () => {
   assert.equal(!result.ok && result.code, "invalid-option");
 });
 
-test("A9 tool arg model wins over plugin model even when it later fails", () => {
-  const result = resolveSettings(
-    { path: "x.png", model: "ghost/x" },
-    { model: "plugin/valid" },
-    {},
-  );
-  assert.equal(result.ok, true);
-  assert.equal(result.ok && result.value.model, "ghost/x");
-  assert.deepEqual(result.ok ? result.value.modelRef : undefined, {
-    providerID: "ghost",
-    modelID: "x",
-  });
-});
-
-test("A10 malformed plugin option types fail closed as invalid-option", () => {
+test("A9 malformed plugin option types fail closed as invalid-option", () => {
   const malformed = [
     { model: 123 },
-    { baseUrl: 1 },
-    { apiKey: true },
     { allowUnknownProtocol: "yes" },
     { defaultPrompt: 5 },
     { reasoningEffort: 3 },
@@ -403,58 +336,12 @@ test("A10 malformed plugin option types fail closed as invalid-option", () => {
 
   for (const options of malformed) {
     const result = normalizeOptions(options);
-    assert.equal(
-      result.ok,
-      false,
-      `expected ${JSON.stringify(options)} to be rejected`,
-    );
+    assert.equal(result.ok, false, `expected ${JSON.stringify(options)} to be rejected`);
     assert.equal(!result.ok && result.code, "invalid-option");
   }
 });
 
-test("A11 wrong plugin apiKey is sent and not replaced by host/env keys", async () => {
-  await withTempPng(async (file) => {
-    const env = { LOOK_API_KEY: "ENV-KEY" };
-    const host = makeEndpoint({
-      baseUrl: "http://127.0.0.1:1234/v1",
-      apiKey: "HOST-KEY",
-      credentialKind: "key",
-      hostCredential: true,
-    });
-
-    const resolved = resolveSettings(
-      { path: file },
-      { model: "p/m", apiKey: "WRONG" },
-      env,
-    );
-    assert.equal(resolved.ok, true);
-    if (!resolved.ok) return;
-    const endpoint = await resolveHostEndpoint(resolved.value, makeAdapter(host), env);
-    assert.equal(endpoint.ok && endpoint.value.apiKey, "WRONG");
-
-    const { fetchImpl, calls } = recordingFetch(() =>
-      jsonResponse({ error: { message: "unauthorized" } }, 401),
-    );
-    const run = await runLook(
-      { path: file },
-      {},
-      { model: "p/m", apiKey: "WRONG" },
-      {
-        host: makeAdapter(host),
-        fetchImpl,
-        env,
-        memo: createOmissionMemo(),
-      },
-    );
-
-    assert.equal(calls.length, 1);
-    const headers = calls[0].init.headers as Record<string, string>;
-    assert.equal(headers.Authorization, "Bearer WRONG");
-    assert.match(String(run), /^look: API error 401/);
-  });
-});
-
-test("A12 runLook surfaces provider-not-found as a config error with zero fetches", async () => {
+test("A10 runLook surfaces provider-not-found as a config error with zero fetches", async () => {
   await withTempPng(async (file) => {
     const requested: ModelRef[] = [];
     const adapter = makeAdapter(makeEndpoint(), {
@@ -482,73 +369,34 @@ test("A12 runLook surfaces provider-not-found as a config error with zero fetche
 // Boundary semantics: document the current contract
 // ---------------------------------------------------------------------------
 
-test("B1 empty-string options are treated as absent except reasoningEffort", async () => {
+test("B1 empty-string options are treated as absent except reasoningEffort", () => {
   const model = resolveSettings(
     { path: "x.png" },
     { model: "" },
     { LOOK_MODEL: "env/model" },
   );
+  assert.equal(model.ok && model.value.mode, "direct");
   assert.equal(model.ok && model.value.model, "env/model");
-
-  const base = resolveSettings(
-    { path: "x.png" },
-    { model: "p/m", baseUrl: "" },
-    {},
-  );
-  assert.equal(base.ok && base.value.baseUrl, undefined);
-  const baseUrl = await resolveHostEndpoint(
-    base.ok ? base.value : settings(),
-    makeAdapter(
-      makeEndpoint({ baseUrl: "", apiKey: "", credentialKind: "none" }),
-    ),
-    {
-      LOOK_API_BASE_URL: "http://127.0.0.1:9/v1",
-      LOOK_API_KEY: "ENV-KEY",
-    },
-  );
-  assert.equal(baseUrl.ok && baseUrl.value.baseUrl, "http://127.0.0.1:9/v1");
-
-  const apiKey = resolveSettings(
-    { path: "x.png" },
-    { model: "p/m", apiKey: "" },
-    {},
-  );
-  assert.equal(apiKey.ok && apiKey.value.apiKey, undefined);
-  const key = await resolveHostEndpoint(
-    apiKey.ok ? apiKey.value : settings(),
-    makeAdapter(
-      makeEndpoint({
-        baseUrl: "https://host.example/v1",
-        apiKey: "",
-        credentialKind: "none",
-        hostCredential: false,
-      }),
-    ),
-    { LOOK_API_KEY: "ENV-KEY" },
-  );
-  assert.equal(key.ok && key.value.apiKey, "ENV-KEY");
 
   const prompt = resolveSettings(
     { path: "x.png" },
     { model: "p/m", defaultPrompt: "" },
     { LOOK_DEFAULT_PROMPT: "ENV PROMPT" },
   );
-  assert.equal(prompt.ok && prompt.value.prompt, "ENV PROMPT");
+  assert.match(prompt.ok ? prompt.value.prompt : "", /Describe this image/);
 
   const effort = resolveSettings(
     { path: "x.png" },
     { model: "p/m", reasoningEffort: "" },
-    { LOOK_REASONING_EFFORT: "high" },
+    {},
   );
   assert.equal(effort.ok, false);
   assert.equal(!effort.ok && effort.code, "invalid-option");
 });
 
-test("B4 null option values are treated as absent", async () => {
+test("B4 null option values are treated as absent", () => {
   const normalized = normalizeOptions({
     model: null,
-    baseUrl: null,
-    apiKey: null,
     defaultPrompt: null,
     reasoningEffort: null,
     allowUnknownProtocol: null,
@@ -564,24 +412,15 @@ test("B4 null option values are treated as absent", async () => {
   );
   assert.equal(model.ok && model.value.model, "env/model");
 
-  const effortFromEnv = resolveSettings(
+  const effortJson = resolveSettings(
     { path: "x.png" },
     { model: "p/m", reasoningEffort: null },
     { LOOK_REASONING_EFFORT: "high" },
   );
-  assert.equal(effortFromEnv.ok && effortFromEnv.value.reasoningEffort, "high");
-
-  const effortDefault = resolveSettings(
-    { path: "x.png" },
-    { model: "p/m", reasoningEffort: null },
-    {},
-  );
-  assert.equal(effortDefault.ok && effortDefault.value.reasoningEffort, "low");
+  assert.equal(effortJson.ok && effortJson.value.reasoningEffort, "low");
 });
 
-// Current behavior, not a correctness requirement: unknown keys are silently
-// ignored by normalizeOptions and never reach the precedence chain.
-test("known limitation: unknown option keys are ignored (candidate for hardening)", () => {
+test("known limitation: unknown option keys are ignored", () => {
   const result = resolveSettings(
     { path: "x.png" },
     { model: "p/m", reasoningEfforts: "max" },
@@ -591,20 +430,18 @@ test("known limitation: unknown option keys are ignored (candidate for hardening
   assert.equal(result.ok && result.value.reasoningEffort, "low");
 });
 
-// Current behavior, not a correctness requirement: malformed numeric env
-// values silently fall back to the built-in defaults instead of failing closed.
-test("known limitation: invalid numeric env values fall back to defaults (candidate for hardening)", () => {
+test("known limitation: invalid numeric env values fall back to defaults", () => {
   const bytes = resolveSettings(
     { path: "x.png" },
-    { model: "p/m" },
-    { LOOK_MAX_IMAGE_BYTES: "abc" },
+    {},
+    { LOOK_MODEL: "m", LOOK_MAX_IMAGE_BYTES: "abc" },
   );
   assert.equal(bytes.ok && bytes.value.maxImageBytes, 10 * 1024 * 1024);
 
   const timeout = resolveSettings(
     { path: "x.png" },
-    { model: "p/m" },
-    { LOOK_TIMEOUT_MS: "abc" },
+    {},
+    { LOOK_MODEL: "m", LOOK_TIMEOUT_MS: "abc" },
   );
   assert.equal(timeout.ok && timeout.value.timeoutMs, 120000);
 });

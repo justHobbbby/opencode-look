@@ -298,11 +298,15 @@ test("remote denial prevents any fetch", async () => {
     const result = await runLook(
       { path: file },
       {},
-      { model: "bare-model", baseUrl: endpoint.baseUrl, apiKey: "K" },
+      {},
       {
         host: null,
         fetchImpl,
-        env: {},
+        env: {
+          LOOK_MODEL: "bare-model",
+          LOOK_API_BASE_URL: endpoint.baseUrl,
+          LOOK_API_KEY: "K",
+        },
         confirmRemote: async () => false,
         memo: createOmissionMemo(),
       },
@@ -321,7 +325,6 @@ test("metadata only exposes safe endpoint and reasoning fields", async () => {
       modelID: "deepseek-chat",
       baseUrl: "http://127.0.0.1:1234/v1",
       apiKey: "SECRET-KEY",
-      hostCredential: true,
     });
     const result = await runLook(
       { path: file },

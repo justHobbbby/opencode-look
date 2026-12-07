@@ -64,7 +64,7 @@ test("v1 adapter fetches the catalog once across two resolutions", async () => {
       },
     },
   };
-  const adapter = createV1Adapter({ client }, { env: {} });
+  const adapter = createV1Adapter({ client });
 
   const first = await adapter.resolve({ providerID: "ollama", modelID: "vision" });
   const second = await adapter.resolve({ providerID: "ollama", modelID: "text" });
@@ -97,7 +97,7 @@ test("v1 adapter reports missing provider and model", async () => {
       },
     },
   };
-  const adapter = createV1Adapter({ client }, { env: {} });
+  const adapter = createV1Adapter({ client });
 
   const missingProvider = await adapter.resolve({ providerID: "nope", modelID: "m" });
   assert.equal(missingProvider.ok, false);
@@ -117,14 +117,13 @@ test("v1 adapter resolves key presence, absence, and capabilities", async () => 
       },
     },
   };
-  const adapter = createV1Adapter({ client }, { env: {} });
+  const adapter = createV1Adapter({ client });
 
   const keyed = await adapter.resolve({ providerID: "ollama", modelID: "vision" });
   assert.equal(keyed.ok, true);
   if (keyed.ok) {
     assert.equal(keyed.endpoint.apiKey, "HOST-SECRET-KEY");
     assert.equal(keyed.endpoint.credentialKind, "key");
-    assert.equal(keyed.endpoint.hostCredential, true);
     assert.equal(keyed.endpoint.modelID, "wire-vision");
     assert.equal(keyed.endpoint.imageCapable, true);
     assert.equal(keyed.endpoint.protocol, "openai-chat");
@@ -135,7 +134,6 @@ test("v1 adapter resolves key presence, absence, and capabilities", async () => 
   if (noKey.ok) {
     assert.equal(noKey.endpoint.apiKey, "");
     assert.equal(noKey.endpoint.credentialKind, "none");
-    assert.equal(noKey.endpoint.hostCredential, false);
     assert.equal(noKey.endpoint.imageCapable, "unknown");
   }
 });
@@ -162,31 +160,10 @@ test("v1 adapter falls back to provider options.baseURL when model.api.url is em
       },
     },
   };
-  const adapter = createV1Adapter({ client }, { env: {} });
+  const adapter = createV1Adapter({ client });
   const result = await adapter.resolve({ providerID: "custom", modelID: "vision" });
   assert.equal(result.ok, true);
   assert.equal(result.ok && result.endpoint.baseUrl, "https://provider-options.example/v1");
-});
-
-test("v1 adapter falls back to env/plugin key when the host has none", async () => {
-  const client = {
-    provider: {
-      async list() {
-        return catalog();
-      },
-    },
-  };
-  const fromEnv = createV1Adapter({ client }, { env: { LOOK_API_KEY: "ENV-KEY" } });
-  const envResult = await fromEnv.resolve({ providerID: "deepseek", modelID: "chat" });
-  assert.equal(envResult.ok && envResult.endpoint.apiKey, "ENV-KEY");
-  assert.equal(envResult.ok && envResult.endpoint.hostCredential, false);
-
-  const fromPlugin = createV1Adapter(
-    { client },
-    { env: { LOOK_API_KEY: "ENV-KEY" }, fallbackApiKey: "PLUGIN-KEY" },
-  );
-  const pluginResult = await fromPlugin.resolve({ providerID: "deepseek", modelID: "chat" });
-  assert.equal(pluginResult.ok && pluginResult.endpoint.apiKey, "PLUGIN-KEY");
 });
 
 test("v1 remote confirmation preserves the ask payload and denial", async () => {
@@ -195,7 +172,6 @@ test("v1 remote confirmation preserves the ask payload and denial", async () => 
   const adapter = createV1Adapter(
     { client: {} },
     {
-      env: {},
       ask: async (input) => {
         asks.push(input);
         if (deny) throw new Error("denied");
@@ -228,6 +204,6 @@ test("v1 adapter listProviderIDs returns only valid ids", async () => {
       },
     },
   };
-  const adapter = createV1Adapter({ client }, { env: {} });
+  const adapter = createV1Adapter({ client });
   assert.deepEqual(await adapter.listProviderIDs(), ["ollama", "deepseek"]);
 });

@@ -30,7 +30,7 @@ test("v1 fake host registers exactly one tool and executes successfully", async 
 
     assert.equal(Object.keys(hooks.tool).length, 1);
     assert.equal(typeof hooks.tool.look.execute, "function");
-    assert.deepEqual(Object.keys(hooks.tool.look.args), ["path", "prompt", "model"]);
+    assert.deepEqual(Object.keys(hooks.tool.look.args), ["path", "prompt"]);
 
     const result = await hooks.tool.look.execute({ path: file }, {});
     assert.equal(typeof result, "object");
@@ -62,7 +62,7 @@ test("v1 bad options load successfully and fail at execution with a config error
   });
 });
 
-test("v1 tool arg model overrides plugin and env models", async () => {
+test("v1 resolves the plugin model through the host", async () => {
   await withTempPng(async (file) => {
     const refs: ModelRef[] = [];
     const adapter = makeAdapter(makeEndpoint({ baseUrl: "http://127.0.0.1:1234/v1" }), {
@@ -79,11 +79,10 @@ test("v1 tool arg model overrides plugin and env models", async () => {
       env: { LOOK_MODEL: "provider/env-model" },
     });
 
-    await hooks.tool.look.execute({ path: file, model: "provider/tool-model" }, {});
     await hooks.tool.look.execute({ path: file }, {});
 
-    assert.equal(refs[0].modelID, "tool-model");
-    assert.equal(refs[1].modelID, "plugin-model");
+    assert.equal(refs.length, 1);
+    assert.equal(refs[0].modelID, "plugin-model");
   });
 });
 
@@ -161,6 +160,7 @@ test("v2 fake host registers one tool, maps results, and installs the context ho
     assert.equal(tools.length, 1);
     assert.equal(tools[0].name, "look");
     assert.ok(tools[0].input.shape.path);
+    assert.equal("model" in tools[0].input.shape, false);
 
     const result = await tools[0].execute({ path: file }, { signal: undefined });
     assert.equal(result.output.text, "v2 result");
@@ -195,7 +195,7 @@ test("v2 bad options load successfully and fail at execution with a config error
   });
 });
 
-test("v2 uses ctx.options model and accepts tool argument override", async () => {
+test("v2 uses ctx.options model", async () => {
   await withTempPng(async (file) => {
     const refs: ModelRef[] = [];
     const adapter = makeAdapter(makeEndpoint({ baseUrl: "http://127.0.0.1:1234/v1" }), {
@@ -216,9 +216,8 @@ test("v2 uses ctx.options model and accepts tool argument override", async () =>
 
     await plugin.setup(ctx);
     await tools[0].execute({ path: file }, {});
-    await tools[0].execute({ path: file, model: "provider/tool-model" }, {});
 
+    assert.equal(refs.length, 1);
     assert.equal(refs[0].modelID, "plugin-model");
-    assert.equal(refs[1].modelID, "tool-model");
   });
 });

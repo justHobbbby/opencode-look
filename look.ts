@@ -9,18 +9,23 @@
  *     endpoint. The model's textual description of the image is returned to
  *     the agent.
  *
- * (b) Configuration precedence (high → low):
- *     model           tool arg > plugin model > LOOK_MODEL > error
- *     baseUrl         plugin baseUrl > host-resolved > LOOK_API_BASE_URL > error
- *     apiKey          plugin apiKey > host credential > LOOK_API_KEY > "" (loopback only)
- *     reasoningEffort plugin > LOOK_REASONING_EFFORT > "low"
- *     prompt          tool arg > plugin defaultPrompt > LOOK_DEFAULT_PROMPT > built-in
- *     limits          plugin option > env > default
+ * (b) Configuration is one "set", supplied either through the opencode config
+ *     (plugin options) or through environment variables. The two sets are
+ *     never mixed; when a plugin `model` is present the json set applies and
+ *     environment variables are ignored.
  *
- * (c) Environment variables:
- *     - LOOK_API_BASE_URL     fallback base URL of the OpenAI-compatible API
- *     - LOOK_API_KEY          fallback bearer token
- *     - LOOK_MODEL            fallback vision model (legacy env-only / direct mode)
+ *     json set (host mode):   model (provider/model) plus optional
+ *                             reasoningEffort / maxImageBytes / timeoutMs /
+ *                             defaultPrompt / allowUnknownProtocol. baseUrl and
+ *                             credentials are resolved from the host provider.
+ *     env set (direct mode):  LOOK_MODEL + LOOK_API_BASE_URL + LOOK_API_KEY
+ *                             + LOOK_REASONING_EFFORT + LOOK_MAX_IMAGE_BYTES
+ *                             + LOOK_TIMEOUT_MS + LOOK_DEFAULT_PROMPT.
+ *
+ * (c) Environment variables (env set / direct mode only):
+ *     - LOOK_MODEL            wire model name
+ *     - LOOK_API_BASE_URL     OpenAI-compatible API base URL
+ *     - LOOK_API_KEY          bearer token
  *     - LOOK_DEFAULT_PROMPT   prompt used when none is supplied
  *     - LOOK_REASONING_EFFORT none | low | high | max (default: low)
  *     - LOOK_MAX_IMAGE_BYTES  image size limit in bytes (default: 10485760)
@@ -78,12 +83,6 @@ export type ResolvedEndpoint = {
   protocolHint: string;
   imageCapable: ImageCapable;
   source: "host" | "direct";
-  /**
-   * Internal refinement: whether `apiKey` came from the host provider
-   * credential (and therefore must be dropped when a plugin `baseUrl` moves
-   * the request to a different origin).
-   */
-  hostCredential?: boolean;
 };
 
 export interface HostAdapter {
@@ -99,8 +98,6 @@ export interface HostAdapter {
 
 export type NormalizedOptions = {
   model?: string;
-  baseUrl?: string;
-  apiKey?: string;
   reasoningEffort?: ReasoningEffort;
   defaultPrompt?: string;
   maxImageBytes?: number;
@@ -109,11 +106,9 @@ export type NormalizedOptions = {
 };
 
 export type LookSettings = {
+  mode: "host" | "direct";
   model: string;
   modelRef?: ModelRef;
-  direct: boolean;
-  baseUrl?: string;
-  apiKey?: string;
   reasoningEffort: ReasoningEffort;
   prompt: string;
   maxImageBytes: number;
@@ -133,7 +128,6 @@ export type ReasoningPlan = {
 type LookArgs = {
   path: string;
   prompt?: string;
-  model?: string;
 };
 
 interface PathContextLike {
@@ -180,7 +174,6 @@ const LOOK_PROMPT_DESC =
   "For example, instead of passing 'find a WeChat chat list screenshot' verbatim, " +
   "ask 'Does this image show a WeChat chat or conversation list? What visible UI elements indicate this?' " +
   "Omit the prompt when a general image description is sufficient.";
-const LOOK_MODEL_DESC = "Optional model override (provider/model)";
 
 const COMPATIBLE_PROTOCOL_HINTS = [
   "openai-compatible",
@@ -432,20 +425,6 @@ function normalizeOptions(raw: unknown): LookResult<NormalizedOptions> {
     if (obj.model.trim() !== "") out.model = obj.model;
   }
 
-  if (hasOwn(obj, "baseUrl") && obj.baseUrl !== undefined && obj.baseUrl !== null) {
-    if (typeof obj.baseUrl !== "string") {
-      return fail("invalid-option", "plugin option 'baseUrl' must be a string");
-    }
-    if (obj.baseUrl.trim() !== "") out.baseUrl = obj.baseUrl;
-  }
-
-  if (hasOwn(obj, "apiKey") && obj.apiKey !== undefined && obj.apiKey !== null) {
-    if (typeof obj.apiKey !== "string") {
-      return fail("invalid-option", "plugin option 'apiKey' must be a string");
-    }
-    if (obj.apiKey.trim() !== "") out.apiKey = obj.apiKey;
-  }
-
   if (hasOwn(obj, "defaultPrompt") && obj.defaultPrompt !== undefined && obj.defaultPrompt !== null) {
     if (typeof obj.defaultPrompt !== "string") {
       return fail("invalid-option", "plugin option 'defaultPrompt' must be a string");
@@ -500,35 +479,12 @@ function positiveEnvInt(env: Record<string, string | undefined>, name: string, f
   return Math.floor(parsed);
 }
 
-function resolvePositiveLimit(
-  pluginValue: number | undefined,
-  env: Record<string, string | undefined>,
-  envName: string,
-  fallback: number,
-): LookResult<number> {
-  if (pluginValue !== undefined) return ok(pluginValue);
-  return ok(positiveEnvInt(env, envName, fallback));
-}
-
-function resolveEffort(
-  pluginValue: ReasoningEffort | undefined,
-  env: Record<string, string | undefined>,
-): LookResult<ReasoningEffort> {
-  if (pluginValue !== undefined) return ok(pluginValue);
-  const raw = env.LOOK_REASONING_EFFORT;
-  if (raw === undefined) return ok("low");
-  if (!isReasoningEffort(raw)) {
-    return fail(
-      "invalid-option",
-      `invalid reasoningEffort '${raw}'; expected one of none|low|high|max`,
-    );
-  }
-  return ok(raw);
-}
-
 /**
- * Resolve settings without touching the host catalog or network. This is the
- * single place where the documented precedence table is applied.
+ * Resolve settings without touching the host catalog or network.
+ *
+ * Configuration is a single "set" chosen by the presence of a plugin `model`:
+ * a plugin `model` selects the json set (host mode) and env vars are ignored;
+ * otherwise the env set applies (direct mode). The two are never mixed.
  */
 function resolveSettings(
   args: LookArgs | undefined,
@@ -540,78 +496,64 @@ function resolveSettings(
   const options = normalized.value;
 
   const argObject = args && typeof args === "object" ? (args as Record<string, unknown>) : {};
-  let toolModel: string | undefined;
-  if (argObject.model !== undefined && argObject.model !== null) {
-    if (typeof argObject.model !== "string") {
-      return fail("invalid-option", "tool argument 'model' must be a string");
+  const argPrompt =
+    typeof argObject.prompt === "string" && argObject.prompt.trim() !== ""
+      ? argObject.prompt
+      : undefined;
+
+  // json set: a plugin `model` is present. It must be provider/model; the
+  // endpoint base URL and credential are resolved from the host later.
+  if (options.model !== undefined) {
+    const ref = parseModelRef(options.model);
+    if (!ref) {
+      return fail(
+        "model-invalid",
+        `model '${options.model}' must be 'provider/model' when configured in opencode.json`,
+      );
     }
-    if (argObject.model.trim() !== "") toolModel = argObject.model;
+
+    return ok({
+      mode: "host",
+      model: options.model,
+      modelRef: ref,
+      reasoningEffort: options.reasoningEffort ?? "low",
+      prompt: firstNonEmpty(argPrompt, options.defaultPrompt) ?? DEFAULT_PROMPT,
+      maxImageBytes: options.maxImageBytes ?? DEFAULT_MAX_IMAGE_BYTES,
+      timeoutMs: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+      allowUnknownProtocol: options.allowUnknownProtocol,
+    });
   }
 
-  const pluginModel = options.model;
+  // env set: no plugin `model`. The whole LOOK_MODEL value is the wire model.
   const envModel = firstNonEmpty(env.LOOK_MODEL);
-  const model = toolModel ?? pluginModel ?? envModel;
-  if (!model) {
+  if (!envModel) {
     return fail(
       "model-missing",
-      "no vision model configured; set the plugin option 'model' (provider/model), LOOK_MODEL, or pass the 'model' argument",
+      "no vision model configured; set the plugin option 'model' (provider/model) or LOOK_MODEL",
     );
   }
 
-  const ref = parseModelRef(model);
-  const hasPluginModel = pluginModel !== undefined;
-  const legacyEnvOnly = !hasPluginModel && toolModel === undefined;
-  let direct: boolean;
-
-  if (legacyEnvOnly) {
-    // Preserve legacy env-only behaviour: LOOK_MODEL is the wire model name,
-    // even if it happens to contain a slash.
-    direct = true;
-  } else if (!ref) {
-    if (options.baseUrl !== undefined || !hasPluginModel) {
-      direct = true;
-    } else {
-      return fail(
-        "model-invalid",
-        `model '${model}' must be 'provider/model' when no baseUrl is configured`,
-      );
-    }
+  const rawEffort = env.LOOK_REASONING_EFFORT;
+  let reasoningEffort: ReasoningEffort;
+  if (rawEffort === undefined) {
+    reasoningEffort = "low";
+  } else if (!isReasoningEffort(rawEffort)) {
+    return fail(
+      "invalid-option",
+      `invalid reasoningEffort '${rawEffort}'; expected one of none|low|high|max`,
+    );
   } else {
-    direct = false;
+    reasoningEffort = rawEffort;
   }
 
-  const effort = resolveEffort(options.reasoningEffort, env);
-  if (!effort.ok) return effort;
-
-  const maxImageBytes = resolvePositiveLimit(
-    options.maxImageBytes,
-    env,
-    "LOOK_MAX_IMAGE_BYTES",
-    DEFAULT_MAX_IMAGE_BYTES,
-  );
-  if (!maxImageBytes.ok) return maxImageBytes;
-
-  const timeoutMs = resolvePositiveLimit(options.timeoutMs, env, "LOOK_TIMEOUT_MS", DEFAULT_TIMEOUT_MS);
-  if (!timeoutMs.ok) return timeoutMs;
-
-  const prompt =
-    firstNonEmpty(
-      typeof argObject.prompt === "string" ? argObject.prompt : undefined,
-      options.defaultPrompt,
-      env.LOOK_DEFAULT_PROMPT,
-    ) ?? DEFAULT_PROMPT;
-
   return ok({
-    model,
-    modelRef: direct ? undefined : ref,
-    direct,
-    baseUrl: options.baseUrl,
-    apiKey: options.apiKey,
-    reasoningEffort: effort.value,
-    prompt,
-    maxImageBytes: maxImageBytes.value,
-    timeoutMs: timeoutMs.value,
-    allowUnknownProtocol: options.allowUnknownProtocol,
+    mode: "direct",
+    model: envModel,
+    reasoningEffort,
+    prompt: firstNonEmpty(argPrompt, env.LOOK_DEFAULT_PROMPT) ?? DEFAULT_PROMPT,
+    maxImageBytes: positiveEnvInt(env, "LOOK_MAX_IMAGE_BYTES", DEFAULT_MAX_IMAGE_BYTES),
+    timeoutMs: positiveEnvInt(env, "LOOK_TIMEOUT_MS", DEFAULT_TIMEOUT_MS),
+    allowUnknownProtocol: false,
   });
 }
 
@@ -761,12 +703,6 @@ function imageCapabilityFrom(obj: any): ImageCapable {
   return "unknown";
 }
 
-function safeOptionString(rawOptions: unknown, key: string): string | undefined {
-  if (!rawOptions || typeof rawOptions !== "object" || Array.isArray(rawOptions)) return undefined;
-  const value = (rawOptions as Record<string, unknown>)[key];
-  return typeof value === "string" && value.trim() !== "" ? value : undefined;
-}
-
 function needsRemoteConfirmation(baseUrl: string): boolean {
   return isValidHttpUrl(baseUrl) && !isLoopbackUrl(baseUrl);
 }
@@ -837,14 +773,10 @@ function normalizeV1Catalog(raw: any): NormalizedProvider[] {
 
 export type AdapterOptions = {
   ask?: (input: any) => Promise<void>;
-  env?: Record<string, string | undefined>;
-  fallbackApiKey?: string;
-  now?: () => number;
 };
 
 function createV1Adapter(input: any, options: AdapterOptions = {}): HostAdapter {
   const client = input?.client;
-  const env = options.env ?? process.env;
   const catalogCache = cacheFor(v1CatalogCaches, client, CATALOG_TTL_MS);
 
   async function getCatalog(): Promise<NormalizedProvider[]> {
@@ -884,10 +816,7 @@ function createV1Adapter(input: any, options: AdapterOptions = {}): HostAdapter 
         );
       }
 
-      const hostKey = stringOf(provider.raw?.key);
-      const fallbackKey = firstNonEmpty(options.fallbackApiKey, env.LOOK_API_KEY);
-      const apiKey = firstNonEmpty(hostKey, fallbackKey) ?? "";
-      const hostCredential = typeof hostKey === "string" && hostKey.trim() !== "";
+      const apiKey = stringOf(provider.raw?.key) ?? "";
 
       return {
         ok: true,
@@ -908,7 +837,6 @@ function createV1Adapter(input: any, options: AdapterOptions = {}): HostAdapter 
           protocolHint: protocolHintOf(model.raw, provider.raw),
           imageCapable: imageCapabilityFrom(model.raw),
           source: "host",
-          hostCredential,
         },
       };
     },
@@ -960,7 +888,6 @@ function modelInfoOf(item: any): any {
 }
 
 function createV2Adapter(ctx: any, options: AdapterOptions & { toolContext?: any } = {}): HostAdapter {
-  const env = options.env ?? process.env;
   const modelCache = cacheFor(v2ModelCaches, ctx, CATALOG_TTL_MS);
   const providerCache = cacheFor(v2ProviderCaches, ctx, CATALOG_TTL_MS);
   const credentialCache = cacheFor(v2CredentialCaches, ctx, CREDENTIAL_TTL_MS);
@@ -982,7 +909,6 @@ function createV2Adapter(ctx: any, options: AdapterOptions & { toolContext?: any
   async function resolveCredential(integrationID: string): Promise<{
     apiKey: string;
     credentialKind: CredentialKind;
-    hostCredential: boolean;
   }> {
     const resolved = await credentialCache.get(integrationID, async () => {
       const connection = await ctx?.integration?.connection?.active?.(integrationID);
@@ -1000,16 +926,15 @@ function createV2Adapter(ctx: any, options: AdapterOptions & { toolContext?: any
     });
 
     if (resolved.type === "external") {
-      return { apiKey: "", credentialKind: "external", hostCredential: false };
+      return { apiKey: "", credentialKind: "external" };
     }
     if (typeof resolved.value === "string" && resolved.value.trim() !== "") {
       return {
         apiKey: resolved.value,
         credentialKind: resolved.type === "oauth" ? "oauth" : "key",
-        hostCredential: true,
       };
     }
-    return { apiKey: "", credentialKind: "none", hostCredential: false };
+    return { apiKey: "", credentialKind: "none" };
   }
 
   return {
@@ -1070,7 +995,6 @@ function createV2Adapter(ctx: any, options: AdapterOptions & { toolContext?: any
       let credential = {
         apiKey: "",
         credentialKind: "none" as CredentialKind,
-        hostCredential: false,
       };
       if (integrationID) {
         credential = await resolveCredential(integrationID);
@@ -1084,20 +1008,13 @@ function createV2Adapter(ctx: any, options: AdapterOptions & { toolContext?: any
 
       if (credential.apiKey === "") {
         // Some v2 provider/model settings carry a resolved key directly, even
-        // when no integration connection exists. Treat it as a host credential
-        // so origin binding still applies; plugin/env keys remain higher level
-        // resolutions in the endpoint resolver.
+        // when no integration connection exists.
         const configuredKey = firstNonEmpty(
           model?.settings?.apiKey,
           provider?.settings?.apiKey,
         );
         if (configuredKey) {
-          credential = { apiKey: configuredKey, credentialKind: "key", hostCredential: true };
-        } else {
-          const fallbackKey = firstNonEmpty(options.fallbackApiKey, env.LOOK_API_KEY);
-          if (fallbackKey) {
-            credential = { apiKey: fallbackKey, credentialKind: "key", hostCredential: false };
-          }
+          credential = { apiKey: configuredKey, credentialKind: "key" };
         }
       }
 
@@ -1121,7 +1038,6 @@ function createV2Adapter(ctx: any, options: AdapterOptions & { toolContext?: any
           protocolHint: protocolHintOf(model, provider),
           imageCapable: imageCapabilityFrom(model),
           source: "host",
-          hostCredential: credential.hostCredential,
         },
       };
     },
@@ -1193,29 +1109,29 @@ function resolveDirectEndpoint(
   settings: LookSettings,
   env: Record<string, string | undefined> = process.env,
 ): LookConfigFailure | { ok: true; value: ResolvedEndpoint } {
-  const baseUrl = firstNonEmpty(settings.baseUrl, env.LOOK_API_BASE_URL);
+  const baseUrl = firstNonEmpty(env.LOOK_API_BASE_URL);
   if (!baseUrl) {
     return configFailure(
       "base-url-missing",
-      "no API base URL configured; set the plugin option 'baseUrl', configure a provider base URL in opencode, or set LOOK_API_BASE_URL",
+      "no API base URL configured; set LOOK_API_BASE_URL",
     );
   }
   if (!isValidHttpUrl(baseUrl)) {
     return configFailure("base-url-missing", `invalid base URL '${baseUrl}'; expected an http(s) URL`);
   }
 
-  const apiKey = firstNonEmpty(settings.apiKey, env.LOOK_API_KEY) ?? "";
+  const apiKey = firstNonEmpty(env.LOOK_API_KEY) ?? "";
   if (apiKey === "" && !isLoopbackUrl(baseUrl)) {
     return configFailure(
       "credential-missing",
-      `no credential for non-loopback endpoint '${originOf(baseUrl) ?? baseUrl}'; set the plugin option 'apiKey' or LOOK_API_KEY`,
+      `no credential for non-loopback endpoint '${originOf(baseUrl) ?? baseUrl}'; set LOOK_API_KEY`,
     );
   }
 
   return {
     ok: true,
     value: {
-      providerID: settings.modelRef?.providerID ?? "direct",
+      providerID: "direct",
       modelID: settings.model,
       baseUrl,
       apiKey,
@@ -1224,7 +1140,6 @@ function resolveDirectEndpoint(
       protocolHint: "direct",
       imageCapable: "unknown",
       source: "direct",
-      hostCredential: false,
     },
   };
 }
@@ -1232,7 +1147,6 @@ function resolveDirectEndpoint(
 async function resolveHostEndpoint(
   settings: LookSettings,
   adapter: HostAdapter | null,
-  env: Record<string, string | undefined> = process.env,
 ): Promise<LookConfigFailure | { ok: true; value: ResolvedEndpoint }> {
   if (!settings.modelRef) {
     return configFailure(
@@ -1243,7 +1157,7 @@ async function resolveHostEndpoint(
   if (!adapter) {
     return configFailure(
       "config-error",
-      "host provider catalog is unavailable; configure the plugin option 'baseUrl' for direct mode",
+      "host provider catalog is unavailable; use LOOK_MODEL / LOOK_API_BASE_URL for direct mode",
     );
   }
 
@@ -1263,44 +1177,21 @@ async function resolveHostEndpoint(
     );
   }
 
-  const envBaseUrl = firstNonEmpty(env.LOOK_API_BASE_URL);
-  const baseUrl = firstNonEmpty(settings.baseUrl, endpoint.baseUrl, envBaseUrl);
+  const baseUrl = endpoint.baseUrl;
   if (!baseUrl) {
     return configFailure(
       "base-url-missing",
-      "no API base URL configured; set the plugin option 'baseUrl', configure a provider base URL in opencode, or set LOOK_API_BASE_URL",
+      `provider '${endpoint.providerID}' has no API base URL configured`,
     );
   }
   if (!isValidHttpUrl(baseUrl)) {
     return configFailure("base-url-missing", `invalid base URL '${baseUrl}'; expected an http(s) URL`);
   }
 
-  // Origin binding: a host provider credential must not be sent to a
-  // different origin, regardless of whether the final base URL came from the
-  // plugin, the host, or LOOK_API_BASE_URL.
-  let hostKey = endpoint.apiKey;
-  let hostKind = endpoint.credentialKind;
-  if (endpoint.hostCredential !== false) {
-    const hostOrigin = endpoint.baseUrl ? originOf(endpoint.baseUrl) : undefined;
-    const finalOrigin = originOf(baseUrl);
-    if (!hostOrigin || !finalOrigin || hostOrigin !== finalOrigin) {
-      hostKey = "";
-      hostKind = "none";
-    }
-  }
-
-  const envKey = firstNonEmpty(env.LOOK_API_KEY);
-  const apiKey = firstNonEmpty(settings.apiKey, hostKey, envKey) ?? "";
-  let credentialKind: CredentialKind;
-  if (settings.apiKey !== undefined) credentialKind = "key";
-  else if (hostKey !== "") credentialKind = hostKind;
-  else if (envKey) credentialKind = "key";
-  else credentialKind = "none";
-
-  if (apiKey === "" && !isLoopbackUrl(baseUrl)) {
+  if (endpoint.apiKey === "" && !isLoopbackUrl(baseUrl)) {
     return configFailure(
       "credential-missing",
-      `no credential for non-loopback endpoint '${originOf(baseUrl) ?? baseUrl}'; set the plugin option 'apiKey' or LOOK_API_KEY`,
+      `no credential for non-loopback endpoint '${originOf(baseUrl) ?? baseUrl}'; authenticate the provider in opencode`,
     );
   }
 
@@ -1330,8 +1221,6 @@ async function resolveHostEndpoint(
     value: {
       ...endpoint,
       baseUrl,
-      apiKey,
-      credentialKind,
       protocol: classification.kind === "compatible" ? "openai-chat" : "unknown",
       source: "host",
     },
@@ -1654,9 +1543,10 @@ async function runLook(
     const dataUrl = `data:${mime};base64,${buf.toString("base64")}`;
 
     const host = deps.host ?? null;
-    const endpointResult = settings.direct
-      ? resolveDirectEndpoint(settings, env)
-      : await resolveHostEndpoint(settings, host, env);
+    const endpointResult =
+      settings.mode === "direct"
+        ? resolveDirectEndpoint(settings, env)
+        : await resolveHostEndpoint(settings, host);
     if (!endpointResult.ok) return endpointResult.text;
     const endpoint = endpointResult.value;
 
@@ -1677,7 +1567,7 @@ async function runLook(
 
     const plan = buildReasoningPlan(settings.reasoningEffort, endpoint);
     const memo = deps.memo ?? reasoningMemo;
-    const hostKind = settings.direct ? "direct" : host?.host ?? "unknown";
+    const hostKind = settings.mode === "direct" ? "direct" : host?.host ?? "unknown";
     const memoKey = memo.key(hostKind, endpoint.providerID, endpoint.modelID);
 
     const result = await sendChat({
@@ -1772,17 +1662,12 @@ async function createV1Plugin(
         args: {
           path: z.string().min(1).describe(LOOK_PATH_DESC),
           prompt: z.string().optional().describe(LOOK_PROMPT_DESC),
-          model: z.string().optional().describe(LOOK_MODEL_DESC),
         },
         execute: (args: LookArgs, context: LookContext) => {
           const adapter =
             deps.host !== undefined
               ? deps.host
-              : createV1Adapter(input, {
-                  ask: context?.ask,
-                  env: deps.env,
-                  fallbackApiKey: safeOptionString(rawOptions, "apiKey"),
-                });
+              : createV1Adapter(input, { ask: context?.ask });
           return runLook(args, context, rawOptions, {
             host: adapter,
             confirmRemote: deps.confirmRemote,
@@ -1839,18 +1724,13 @@ function createV2Plugin(v2mod: any, deps: V2EntryDeps = {}): any {
             prompt: Schema.optional(
               Schema.String.annotate({ description: LOOK_PROMPT_DESC }),
             ),
-            model: Schema.optional(Schema.String.annotate({ description: LOOK_MODEL_DESC })),
           }),
           output: Schema.Struct({ text: Schema.String }),
           execute: async (args: LookArgs, context: any) => {
             const adapter =
               deps.host !== undefined
                 ? deps.host
-                : createV2Adapter(ctx, {
-                    toolContext: context,
-                    env: deps.env,
-                    fallbackApiKey: safeOptionString(rawOptions, "apiKey"),
-                  });
+                : createV2Adapter(ctx, { toolContext: context });
             const result = await runLook(
               args,
               { directory: base, worktree: base, abort: context?.signal },
