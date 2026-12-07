@@ -4,7 +4,21 @@
   "description": "Give your OpenCode agent eyes — delegate visual perception to a configurable vision model.",
   "type": "module",
   "main": "look.ts",
-  "files": ["look.ts"],
+  "exports": {
+    ".": "./look.ts"
+  },
+  "files": [
+    "look.ts",
+    "README.md",
+    "LICENSE",
+    "scripts/",
+    "examples/"
+  ],
+  "scripts": {
+    "test": "npm run test:unit && npm run test:install",
+    "test:unit": "node --experimental-strip-types --test test/unit/*.test.ts",
+    "test:install": "bash test/install-layout.test.sh"
+  },
   "dependencies": {
     "@opencode-ai/plugin": "^1.17.20",
     "zod": "4.1.8"

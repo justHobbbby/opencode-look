@@ -1,0 +1,8 @@
+{
+  "plugin": [
+    ["file:///absolute/path/to/opencode/look/index.ts", {
+      "model": "deepseek/deepseek-flash",
+      "reasoningEffort": "low"
+    }]
+  ]
+}

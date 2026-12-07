@@ -1,0 +1,11 @@
+{
+  "plugins": [
+    {
+      "package": "./look",
+      "options": {
+        "model": "ollamav/qwen2.5vl:7b",
+        "reasoningEffort": "low"
+      }
+    }
+  ]
+}
