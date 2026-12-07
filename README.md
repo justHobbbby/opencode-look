@@ -29,36 +29,51 @@ From a checkout of this repository:
 
 The default config root is `${XDG_CONFIG_HOME:-$HOME/.config}/opencode`. Install elsewhere with `./scripts/install.sh /path/to/opencode/config`.
 
-Then add one of the following to `opencode.json` / `opencode.jsonc`:
+Here's a complete `opencode.json` (v2) using DeepSeek for both the agent and the vision model:
 
-v1:
-
-```json
+```jsonc
 {
-  "plugin": [
-    ["file:///absolute/path/to/opencode/look/index.ts", {
-      "model": "ollamav/qwen2.5vl:7b"
-    }]
-  ]
-}
-```
-
-v2:
-
-```json
-{
+  "$schema": "https://opencode.ai/config.json",
+  "model": "deepseek/deepseek-flash",
+  "providers": {
+    "deepseek": {
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": {
+        "baseURL": "https://api.deepseek.com",
+        "apiKey": "{env:DEEPSEEK_API_KEY}"
+      }
+    },
+    "deepseek-vision": {
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": {
+        "baseURL": "https://api.deepseek.com",
+        "apiKey": "{env:DEEPSEEK_API_KEY}"
+      },
+      "models": {
+        "deepseek-v4-flash-vision-exp": {
+          "capabilities": {
+            "input": ["text", "image"],
+            "output": ["text"]
+          }
+        }
+      }
+    }
+  },
   "plugins": [
     {
       "package": "./look",
       "options": {
-        "model": "ollamav/qwen2.5vl:7b"
+        "model": "deepseek-vision/deepseek-v4-flash-vision-exp",
+        "reasoningEffort": "low"
       }
     }
   ]
 }
 ```
 
-The v1 path must be absolute — replace `/absolute/path/to/opencode` with your config root. Fully quit and restart OpenCode after changing the config.
+Set `DEEPSEEK_API_KEY` in your environment, or replace `{env:DEEPSEEK_API_KEY}` with your key. Fully quit and restart OpenCode after changing the config.
+
+On OpenCode v1, add the `plugin` tuple instead — see [`examples/v1-plugin.json`](examples/v1-plugin.json).
 
 ## Configure the model
 
