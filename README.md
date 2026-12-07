@@ -29,41 +29,21 @@ From a checkout of this repository:
 
 The default config root is `${XDG_CONFIG_HOME:-$HOME/.config}/opencode`. Install elsewhere with `./scripts/install.sh /path/to/opencode/config`.
 
-Here's a complete `opencode.json` (v2) using DeepSeek for both the agent and the vision model:
+Then configure the model below and fully quit and restart OpenCode. On OpenCode v1, use the `plugin` tuple instead — see [`examples/v1-plugin.json`](examples/v1-plugin.json).
+
+## Configure the model
+
+Pick one — they're mutually exclusive.
+
+**Config file** — set `model: "provider/model"`; `look` reads the base URL and key from that provider automatically:
 
 ```jsonc
 {
-  "$schema": "https://opencode.ai/config.json",
-  "model": "deepseek/deepseek-flash",
-  "providers": {
-    "deepseek": {
-      "package": "@opencode/ai/providers/openai-compatible",
-      "settings": {
-        "baseURL": "https://api.deepseek.com",
-        "apiKey": "{env:DEEPSEEK_API_KEY}"
-      }
-    },
-    "deepseek-vision": {
-      "package": "@opencode/ai/providers/openai-compatible",
-      "settings": {
-        "baseURL": "https://api.deepseek.com",
-        "apiKey": "{env:DEEPSEEK_API_KEY}"
-      },
-      "models": {
-        "deepseek-v4-flash-vision-exp": {
-          "capabilities": {
-            "input": ["text", "image"],
-            "output": ["text"]
-          }
-        }
-      }
-    }
-  },
   "plugins": [
     {
       "package": "./look",
       "options": {
-        "model": "deepseek-vision/deepseek-v4-flash-vision-exp",
+        "model": "your-provider/your-vision-model",
         "reasoningEffort": "low"
       }
     }
@@ -71,22 +51,13 @@ Here's a complete `opencode.json` (v2) using DeepSeek for both the agent and the
 }
 ```
 
-Set `DEEPSEEK_API_KEY` in your environment, or replace `{env:DEEPSEEK_API_KEY}` with your key. Fully quit and restart OpenCode after changing the config.
+**Environment variables** — leave `model` out and point `look` directly at any OpenAI-compatible endpoint:
 
-On OpenCode v1, add the `plugin` tuple instead — see [`examples/v1-plugin.json`](examples/v1-plugin.json).
-
-## Configure the model
-
-Two ways, mutually exclusive:
-
-- Set `model: "provider/model"` in the config: `look` resolves the base URL and key from the OpenCode provider you're already signed into.
-- Leave `model` out and point `look` directly at any OpenAI-compatible endpoint:
-
-  ```text
-  LOOK_MODEL=my-vision-model
-  LOOK_API_BASE_URL=https://example.com/v1
-  LOOK_API_KEY=sk-...
-  ```
+```text
+LOOK_MODEL=your-vision-model
+LOOK_API_BASE_URL=https://your-endpoint.example.com/v1
+LOOK_API_KEY=your-api-key
+```
 
 Optional plugin options: `reasoningEffort` (default `low`), `maxImageBytes`, `timeoutMs`, `defaultPrompt`, `allowUnknownProtocol`.
 

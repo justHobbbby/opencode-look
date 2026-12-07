@@ -1,35 +1,9 @@
 {
-  "$schema": "https://opencode.ai/config.json",
-  "model": "deepseek/deepseek-flash",
-  "providers": {
-    "deepseek": {
-      "package": "@opencode/ai/providers/openai-compatible",
-      "settings": {
-        "baseURL": "https://api.deepseek.com",
-        "apiKey": "{env:DEEPSEEK_API_KEY}"
-      }
-    },
-    "deepseek-vision": {
-      "package": "@opencode/ai/providers/openai-compatible",
-      "settings": {
-        "baseURL": "https://api.deepseek.com",
-        "apiKey": "{env:DEEPSEEK_API_KEY}"
-      },
-      "models": {
-        "deepseek-v4-flash-vision-exp": {
-          "capabilities": {
-            "input": ["text", "image"],
-            "output": ["text"]
-          }
-        }
-      }
-    }
-  },
   "plugins": [
     {
       "package": "./look",
       "options": {
-        "model": "deepseek-vision/deepseek-v4-flash-vision-exp",
+        "model": "your-provider/your-vision-model",
         "reasoningEffort": "low"
       }
     }
